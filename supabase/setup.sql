@@ -79,6 +79,11 @@ begin
     where records.updated_at < excluded.updated_at;
 end $$;
 
+-- Newer Supabase projects don't grant table access to signed-in users by default.
+-- Row level security above still limits each person to their own shared space.
+grant usage on schema public to authenticated;
+grant select on public.ledgers, public.ledger_members, public.records to authenticated;
+
 grant execute on function public.create_ledger(text), public.join_ledger(text), public.push_records(uuid, jsonb) to authenticated;
 
 -- live updates
