@@ -134,11 +134,13 @@ export function schedulePush() { clearTimeout(pushTimer); pushTimer = setTimeout
 
 // --- auth + ledgers ---
 export async function signUp(email: string, password: string) {
+  if (!email.trim() || !password) throw new Error('Please type your email and password first.');
   const { data, error } = await sb()!.auth.signUp({ email, password });
   if (error) throw error;
   return data.session ? 'signed-in' : 'check-email';
 }
 export async function signIn(email: string, password: string) {
+  if (!email.trim() || !password) throw new Error('Please type your email and password first.');
   const { error } = await sb()!.auth.signInWithPassword({ email, password });
   if (error) throw error;
 }

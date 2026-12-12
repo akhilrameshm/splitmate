@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Rule } from '../types';
 import { getData, list, personName, put, remove, replaceAll, setSettings, useStore } from '../store';
 import { CATEGORIES, catEmoji, fmtDate, money, uid } from '../logic';
@@ -78,6 +78,25 @@ export function SyncPage() {
   const [code, setCode] = useState('');
   const [name, setName] = useState('Our expenses');
   const [busy, setBusy] = useState(false);
+  const [authErr, setAuthErr] = useState('');
+  const formRef = useRef<HTMLFormElement>(null);
+  // Read straight from the form too, so browser/password-manager autofill that skips React events still works.
+  async function auth(mode: 'in' | 'up') {
+    const fd = formRef.current ? new FormData(formRef.current) : null;
+    const em = String(fd?.get('email') || email).trim().toLowerCase();
+    const pass = String(fd?.get('password') || pw);
+    setEmail(em); setPw(pass);
+    if (!em) return setAuthErr('Please type your email address.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return setAuthErr('That email address doesn’t look right.');
+    if (!pass) return setAuthErr('Please type a password.');
+    if (mode === 'up' && pass.length < 6) return setAuthErr('Passwords need at least 6 characters.');
+    setAuthErr(''); setBusy(true);
+    try {
+      if (mode === 'in') await signIn(em, pass);
+      else if ((await signUp(em, pass)) === 'check-email') toast('Check your email to confirm, then sign in');
+    } catch (e) { setAuthErr(friendlyAuthError((e as Error).message, mode)); }
+    finally { setBusy(false); }
+  }
   const run = async (f: () => Promise<unknown>) => { setBusy(true); try { await f(); } catch (e) { toast((e as Error).message); } finally { setBusy(false); } };
   const unlinked = list('people').filter((p) => !p.userId);
   const meLinked = s.session && list('people').some((p) => p.userId === s.session!.user.id);
@@ -95,15 +114,16 @@ export function SyncPage() {
           </>
         )}
         {s.status === 'signed-out' && (
-          <>
-            <p>Sign in, or create an account with your email.</p>
-            <label>Email<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-            <label>Password<input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+          <form ref={formRef} className="form" onSubmit={(ev) => { ev.preventDefault(); auth('in'); }}>
+            <p>Sign in, or create an account with your email. Use the same app link your friend sent you.</p>
+            <label>Email<input name="email" type="email" inputMode="email" autoComplete="username" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} onInput={(e) => setEmail((e.target as HTMLInputElement).value)} /></label>
+            <label>Password (at least 6 characters)<input name="password" type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} onInput={(e) => setPw((e.target as HTMLInputElement).value)} /></label>
+            {authErr && <div className="err">{authErr}</div>}
             <div className="two">
-              <button className="btn wide" disabled={busy} onClick={() => run(() => signIn(email, pw))}>Sign in</button>
-              <button className="btn ghost wide" disabled={busy} onClick={() => run(async () => { const r = await signUp(email, pw); if (r === 'check-email') toast('Check your email to confirm, then sign in'); })}>Create account</button>
+              <button type="submit" className="btn wide" disabled={busy}>Sign in</button>
+              <button type="button" className="btn ghost wide" disabled={busy} onClick={() => auth('up')}>Create account</button>
             </div>
-          </>
+          </form>
         )}
         {s.status === 'no-ledger' && (
           <>
@@ -204,4 +224,17 @@ export function RecurringPage() {
       <p className="muted small pad-x">Amounts shown in original currency; balances use {settings.homeCurrency}.</p>
     </>
   );
+}
+
+export function friendlyAuthError(msg: string, mode: 'in' | 'up') {
+  const m = msg.toLowerCase();
+  if (m.includes('anonymous')) return 'Please type your email and password first.';
+  if (m.includes('invalid login')) return mode === 'in' ? 'Wrong email or password. New here? Tap “Create account” instead.' : 'Wrong email or password.';
+  if (m.includes('already registered') || m.includes('already exists')) return 'You already have an account with this email. Tap “Sign in” instead.';
+  if (m.includes('email not confirmed')) return 'Please confirm your email first (check your inbox), then sign in.';
+  if (m.includes('password') && (m.includes('least') || m.includes('weak') || m.includes('short'))) return 'That password is too short or too simple. Try at least 6 characters.';
+  if (m.includes('rate limit') || m.includes('too many')) return 'Too many tries. Please wait a minute and try again.';
+  if (m.includes('fetch') || m.includes('network')) return 'Can’t reach the server. Check your internet connection.';
+  if (m.includes('invalid') && m.includes('email')) return 'That email address doesn’t look right.';
+  return msg;
 }
